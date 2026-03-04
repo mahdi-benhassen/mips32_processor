@@ -85,7 +85,7 @@ jobs:
         fi
 
     - name: Upload log
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: sim-log-${{ matrix.config.name }}
         path: work/sim_${{ matrix.config.name }}.log
@@ -137,7 +137,7 @@ jobs:
           --stop-time=${{ github.event.inputs.stop_time }}
 
     - name: Upload waveforms
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: simulation-waveforms
         path: |
@@ -186,7 +186,7 @@ jobs:
         grep -E "(PASS|FAIL|Test|cycle)" metrics.log || true
 
     - name: Upload metrics
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: simulation-metrics
         path: work/metrics.log

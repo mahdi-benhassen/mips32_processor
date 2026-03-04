@@ -249,7 +249,7 @@ jobs:
         fi
 
     - name: Upload simulation log
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       if: always()
       with:
         name: simulation-log
@@ -363,7 +363,7 @@ jobs:
         ghdl --waveform-to-vcd mips32_waveform.ghw mips32_waveform.vcd
 
     - name: Upload waveform
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v7
       with:
         name: simulation-waveform
         path: |
