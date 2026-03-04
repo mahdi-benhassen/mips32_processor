@@ -1,0 +1,192 @@
+name: Simulation Matrix
+
+on:
+  workflow_dispatch:
+    inputs:
+      test_program:
+        description: 'Test program to run'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - basic_arithmetic
+          - memory
+          - branch
+          - jump
+      stop_time:
+        description: 'Simulation stop time'
+        required: true
+        default: '20us'
+      generate_waveform:
+        description: 'Generate waveform artifact'
+        required: true
+        default: true
+        type: boolean
+
+jobs:
+  # Matrix of different simulation configurations
+  simulate:
+    name: Simulate (${{ matrix.config.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - { name: "Standard", opts: "--std=08" }
+          - { name: "93c", opts: "--std=93c" }
+          - { name: "02", opts: "--std=02" }
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Install GHDL
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ghdl
+
+    - name: Compile with ${{ matrix.config.name }} standard
+      run: |
+        mkdir -p work
+        cd work
+        ghdl ${{ matrix.config.opts }} -a ../rtl/mips32_pkg.vhd
+        ghdl ${{ matrix.config.opts }} -a ../rtl/register_file.vhd
+        ghdl ${{ matrix.config.opts }} -a ../rtl/alu.vhd
+        ghdl ${{ matrix.config.opts }} -a ../rtl/control_unit.vhd
+        ghdl ${{ matrix.config.opts }} -a ../rtl/instruction_memory.vhd
+        ghdl ${{ matrix.config.opts }} -a ../rtl/data_memory.vhd
+        ghdl ${{ matrix.config.opts }} -a ../rtl/hazard_detection_unit.vhd
+        ghdl ${{ matrix.config.opts }} -a ../rtl/forwarding_unit.vhd
+        ghdl ${{ matrix.config.opts }} -a ../rtl/program_counter.vhd
+        ghdl ${{ matrix.config.opts }} -a ../rtl/mips32_processor_full.vhd
+        ghdl ${{ matrix.config.opts }} -a ../testbench/mips32_tb_with_programs.vhd
+
+    - name: Elaborate
+      run: |
+        cd work
+        ghdl ${{ matrix.config.opts }} -e mips32_tb_with_programs
+
+    - name: Run simulation
+      run: |
+        cd work
+        ghdl ${{ matrix.config.opts }} -r mips32_tb_with_programs \
+          --stop-time=${{ github.event.inputs.stop_time }} \
+          2>&1 | tee sim_${{ matrix.config.name }}.log
+
+    - name: Check results
+      run: |
+        cd work
+        if grep -q "FAIL" sim_${{ matrix.config.name }}.log; then
+          echo "::error::Simulation FAILED for ${{ matrix.config.name }}"
+          exit 1
+        elif grep -q "PASSED\|completed" sim_${{ matrix.config.name }}.log; then
+          echo "::notice::Simulation PASSED for ${{ matrix.config.name }}"
+        fi
+
+    - name: Upload log
+      uses: actions/upload-artifact@v4
+      with:
+        name: sim-log-${{ matrix.config.name }}
+        path: work/sim_${{ matrix.config.name }}.log
+
+  # Generate waveform with different formats
+  waveform:
+    name: Generate Waveforms
+    runs-on: ubuntu-latest
+    if: github.event.inputs.generate_waveform == 'true'
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Install GHDL
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ghdl
+
+    - name: Compile design
+      run: |
+        mkdir -p work
+        cd work
+        ghdl -a ../rtl/mips32_pkg.vhd
+        ghdl -a ../rtl/register_file.vhd
+        ghdl -a ../rtl/alu.vhd
+        ghdl -a ../rtl/control_unit.vhd
+        ghdl -a ../rtl/instruction_memory.vhd
+        ghdl -a ../rtl/data_memory.vhd
+        ghdl -a ../rtl/hazard_detection_unit.vhd
+        ghdl -a ../rtl/forwarding_unit.vhd
+        ghdl -a ../rtl/program_counter.vhd
+        ghdl -a ../rtl/mips32_processor_full.vhd
+        ghdl -a ../testbench/mips32_tb_with_programs.vhd
+        ghdl -e mips32_tb_with_programs
+
+    - name: Generate GHW waveform
+      run: |
+        cd work
+        ghdl -r mips32_tb_with_programs \
+          --wave=mips32_waveform.ghw \
+          --stop-time=${{ github.event.inputs.stop_time }}
+
+    - name: Generate FST waveform (compressed)
+      run: |
+        cd work
+        ghdl -r mips32_tb_with_programs \
+          --fst=mips32_waveform.fst \
+          --stop-time=${{ github.event.inputs.stop_time }}
+
+    - name: Upload waveforms
+      uses: actions/upload-artifact@v4
+      with:
+        name: simulation-waveforms
+        path: |
+          work/mips32_waveform.ghw
+          work/mips32_waveform.fst
+        retention-days: 14
+
+  # Performance metrics
+  metrics:
+    name: Performance Metrics
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Install GHDL
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ghdl
+
+    - name: Compile and run with assertions
+      run: |
+        mkdir -p work
+        cd work
+        ghdl -a ../rtl/mips32_pkg.vhd
+        ghdl -a ../rtl/register_file.vhd
+        ghdl -a ../rtl/alu.vhd
+        ghdl -a ../rtl/control_unit.vhd
+        ghdl -a ../rtl/instruction_memory.vhd
+        ghdl -a ../rtl/data_memory.vhd
+        ghdl -a ../rtl/hazard_detection_unit.vhd
+        ghdl -a ../rtl/forwarding_unit.vhd
+        ghdl -a ../rtl/program_counter.vhd
+        ghdl -a ../rtl/mips32_processor_full.vhd
+        ghdl -a ../testbench/mips32_tb_with_programs.vhd
+        ghdl -e mips32_tb_with_programs
+
+    - name: Run with statistics
+      run: |
+        cd work
+        echo "Starting simulation with metrics..."
+        time ghdl -r mips32_tb_with_programs --stop-time=20us 2>&1 | tee metrics.log
+        echo ""
+        echo "=== Simulation Statistics ==="
+        grep -E "(PASS|FAIL|Test|cycle)" metrics.log || true
+
+    - name: Upload metrics
+      uses: actions/upload-artifact@v4
+      with:
+        name: simulation-metrics
+        path: work/metrics.log

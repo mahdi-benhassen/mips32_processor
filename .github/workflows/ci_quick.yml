@@ -1,0 +1,62 @@
+name: Quick CI Check
+
+on:
+  push:
+    branches: [ main, master, develop ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  # Quick syntax and compile check
+  compile-check:
+    name: Compile Check
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Install GHDL
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ghdl
+
+    - name: GHDL Version
+      run: ghdl --version
+
+    - name: Analyze all files
+      run: |
+        mkdir -p work
+        cd work
+        echo "Analyzing package..."
+        ghdl -a ../rtl/mips32_pkg.vhd
+        echo "Analyzing RTL components..."
+        ghdl -a ../rtl/register_file.vhd
+        ghdl -a ../rtl/alu.vhd
+        ghdl -a ../rtl/control_unit.vhd
+        ghdl -a ../rtl/instruction_memory.vhd
+        ghdl -a ../rtl/data_memory.vhd
+        ghdl -a ../rtl/hazard_detection_unit.vhd
+        ghdl -a ../rtl/forwarding_unit.vhd
+        ghdl -a ../rtl/program_counter.vhd
+        ghdl -a ../rtl/mips32_processor_full.vhd
+        echo "Analyzing testbench..."
+        ghdl -a ../testbench/mips32_tb_with_programs.vhd
+
+    - name: Elaborate design
+      run: |
+        cd work
+        ghdl -e mips32_tb_with_programs
+
+    - name: Run quick simulation
+      run: |
+        cd work
+        timeout 30 ghdl -r mips32_tb_with_programs --stop-time=5us
+
+    - name: Code statistics
+      run: |
+        echo "=== Code Statistics ==="
+        echo "RTL files:"
+        find rtl -name "*.vhd" | wc -l
+        echo "Total lines of VHDL:"
+        find . -name "*.vhd" -exec cat {} \; | wc -l

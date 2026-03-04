@@ -1,0 +1,513 @@
+name: Instruction Tests
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'rtl/**'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'rtl/**'
+  workflow_dispatch:
+
+jobs:
+  # Test R-Type Instructions
+  test-rtype:
+    name: R-Type Instructions
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Install GHDL
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ghdl
+
+    - name: Create R-Type testbench
+      run: |
+        mkdir -p work
+        cd work
+        cat > test_rtype.vhd << 'EOF'
+        library IEEE;
+        use IEEE.STD_LOGIC_1164.ALL;
+        use work.mips32_pkg.ALL;
+
+        entity test_rtype is
+        end entity;
+
+        architecture sim of test_rtype is
+          signal clk, reset : std_logic := '0';
+          signal prog_addr, prog_data : word_t := (others => '0');
+          signal prog_we : std_logic := '0';
+          signal debug_pc : word_t;
+          signal debug_reg : reg_addr_t := "00000";
+          signal debug_data : word_t;
+          signal test_done : std_logic;
+
+          type instr_array is array (0 to 31) of word_t;
+
+          -- R-type test program
+          constant program : instr_array := (
+            -- Initialize: $1=5, $2=3
+            x"20010005",  -- addi $1, $0, 5
+            x"20020003",  -- addi $2, $0, 3
+            -- R-type operations
+            x"00221820",  -- add  $3, $1, $2  ($3 = 8)
+            x"00222022",  -- sub  $4, $1, $2  ($4 = 2)
+            x"00222824",  -- and  $5, $1, $2  ($5 = 1)
+            x"00223025",  -- or   $6, $1, $2  ($6 = 7)
+            x"00223826",  -- xor  $7, $1, $2  ($7 = 6)
+            x"00224027",  -- nor  $8, $1, $2  ($8 = 0xFFFFFFF8)
+            x"0022482A",  -- slt  $9, $1, $2  ($9 = 0)
+            x"0042502A",  -- slt  $10, $2, $1 ($10 = 1)
+            -- Shifts
+            x"00015880",  -- sll  $11, $1, 2  ($11 = 20)
+            x"00016082",  -- srl  $12, $1, 1  ($12 = 2)
+            others => x"00000000"
+          );
+        begin
+          uut: entity work.mips32_processor_full
+            port map (clk, reset, prog_addr, prog_data, prog_we,
+                     debug_pc, debug_reg, debug_data, test_done);
+
+          -- Clock process
+          process
+          begin
+            for i in 0 to 100 loop
+              clk <= '0'; wait for 5 ns;
+              clk <= '1'; wait for 5 ns;
+            end loop;
+            wait;
+          end process;
+
+          -- Load program
+          process
+          begin
+            wait for 1 ns;
+            for i in 0 to 31 loop
+              prog_addr <= std_logic_vector(to_unsigned(i*4, 32));
+              prog_data <= program(i);
+              prog_we <= '1';
+              wait for 10 ns;
+            end loop;
+            prog_we <= '0';
+
+            -- Reset and run
+            reset <= '1';
+            wait for 20 ns;
+            reset <= '0';
+
+            -- Wait for execution
+            wait for 200 ns;
+
+            -- Check results
+            debug_reg <= "00011"; wait for 10 ns;  -- $3
+            assert debug_data = x"00000008" report "ADD failed" severity error;
+
+            debug_reg <= "00100"; wait for 10 ns;  -- $4
+            assert debug_data = x"00000002" report "SUB failed" severity error;
+
+            debug_reg <= "00101"; wait for 10 ns;  -- $5
+            assert debug_data = x"00000001" report "AND failed" severity error;
+
+            debug_reg <= "00110"; wait for 10 ns;  -- $6
+            assert debug_data = x"00000007" report "OR failed" severity error;
+
+            debug_reg <= "01011"; wait for 10 ns;  -- $11
+            assert debug_data = x"00000014" report "SLL failed" severity error;
+
+            report "R-Type tests completed";
+            wait;
+          end process;
+        end architecture;
+        EOF
+
+    - name: Compile and run R-Type tests
+      run: |
+        cd work
+        ghdl -a ../rtl/mips32_pkg.vhd
+        ghdl -a ../rtl/register_file.vhd
+        ghdl -a ../rtl/alu.vhd
+        ghdl -a ../rtl/control_unit.vhd
+        ghdl -a ../rtl/instruction_memory.vhd
+        ghdl -a ../rtl/data_memory.vhd
+        ghdl -a ../rtl/hazard_detection_unit.vhd
+        ghdl -a ../rtl/forwarding_unit.vhd
+        ghdl -a ../rtl/program_counter.vhd
+        ghdl -a ../rtl/mips32_processor_full.vhd
+        ghdl -a test_rtype.vhd
+        ghdl -e test_rtype
+        ghdl -r test_rtype --stop-time=500ns
+
+  # Test I-Type Instructions
+  test-itype:
+    name: I-Type Instructions
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Install GHDL
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ghdl
+
+    - name: Create I-Type testbench
+      run: |
+        mkdir -p work
+        cd work
+        cat > test_itype.vhd << 'EOF'
+        library IEEE;
+        use IEEE.STD_LOGIC_1164.ALL;
+        use work.mips32_pkg.ALL;
+
+        entity test_itype is
+        end entity;
+
+        architecture sim of test_itype is
+          signal clk, reset : std_logic := '0';
+          signal prog_addr, prog_data : word_t := (others => '0');
+          signal prog_we : std_logic := '0';
+          signal debug_pc : word_t;
+          signal debug_reg : reg_addr_t := "00000";
+          signal debug_data : word_t;
+          signal test_done : std_logic;
+
+          type instr_array is array (0 to 31) of word_t;
+
+          -- I-type test program
+          constant program : instr_array := (
+            x"20010005",  -- addi $1, $0, 5      ($1 = 5)
+            x"2002FFF0",  -- addi $2, $0, -16    ($2 = -16)
+            x"302300FF",  -- andi $3, $1, 255    ($3 = 5)
+            x"342400FF",  -- ori  $4, $1, 255    ($4 = 255)
+            x"382500FF",  -- xori $5, $1, 255    ($5 = 250)
+            x"3C060123",  -- lui  $6, 0x123      ($6 = 0x01230000)
+            x"2827000A",  -- slti $7, $1, 10     ($7 = 1)
+            x"2828FFFF",  -- slti $8, $1, -1     ($8 = 0)
+            others => x"00000000"
+          );
+        begin
+          uut: entity work.mips32_processor_full
+            port map (clk, reset, prog_addr, prog_data, prog_we,
+                     debug_pc, debug_reg, debug_data, test_done);
+
+          process
+          begin
+            for i in 0 to 100 loop
+              clk <= '0'; wait for 5 ns;
+              clk <= '1'; wait for 5 ns;
+            end loop;
+            wait;
+          end process;
+
+          process
+          begin
+            wait for 1 ns;
+            for i in 0 to 31 loop
+              prog_addr <= std_logic_vector(to_unsigned(i*4, 32));
+              prog_data <= program(i);
+              prog_we <= '1';
+              wait for 10 ns;
+            end loop;
+            prog_we <= '0';
+
+            reset <= '1';
+            wait for 20 ns;
+            reset <= '0';
+
+            wait for 200 ns;
+
+            debug_reg <= "00001"; wait for 10 ns;
+            assert debug_data = x"00000005" report "ADDI failed" severity error;
+
+            debug_reg <= "00010"; wait for 10 ns;
+            assert debug_data = x"FFFFFFF0" report "ADDI negative failed" severity error;
+
+            debug_reg <= "00100"; wait for 10 ns;
+            assert debug_data = x"000000FF" report "ORI failed" severity error;
+
+            debug_reg <= "00110"; wait for 10 ns;
+            assert debug_data = x"01230000" report "LUI failed" severity error;
+
+            report "I-Type tests completed";
+            wait;
+          end process;
+        end architecture;
+        EOF
+
+    - name: Compile and run I-Type tests
+      run: |
+        cd work
+        ghdl -a ../rtl/mips32_pkg.vhd
+        ghdl -a ../rtl/register_file.vhd
+        ghdl -a ../rtl/alu.vhd
+        ghdl -a ../rtl/control_unit.vhd
+        ghdl -a ../rtl/instruction_memory.vhd
+        ghdl -a ../rtl/data_memory.vhd
+        ghdl -a ../rtl/hazard_detection_unit.vhd
+        ghdl -a ../rtl/forwarding_unit.vhd
+        ghdl -a ../rtl/program_counter.vhd
+        ghdl -a ../rtl/mips32_processor_full.vhd
+        ghdl -a test_itype.vhd
+        ghdl -e test_itype
+        ghdl -r test_itype --stop-time=500ns
+
+  # Test Branch Instructions
+  test-branch:
+    name: Branch Instructions
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Install GHDL
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ghdl
+
+    - name: Create Branch testbench
+      run: |
+        mkdir -p work
+        cd work
+        cat > test_branch.vhd << 'EOF'
+        library IEEE;
+        use IEEE.STD_LOGIC_1164.ALL;
+        use work.mips32_pkg.ALL;
+
+        entity test_branch is
+        end entity;
+
+        architecture sim of test_branch is
+          signal clk, reset : std_logic := '0';
+          signal prog_addr, prog_data : word_t := (others => '0');
+          signal prog_we : std_logic := '0';
+          signal debug_pc : word_t;
+          signal debug_reg : reg_addr_t := "00000";
+          signal debug_data : word_t;
+          signal test_done : std_logic;
+
+          type instr_array is array (0 to 31) of word_t;
+
+          -- Branch test program
+          constant program : instr_array := (
+            x"20010005",  -- addi $1, $0, 5
+            x"20020005",  -- addi $2, $0, 5
+            x"20030003",  -- addi $3, $0, 3
+            x"10220002",  -- beq  $1, $2, skip1  (taken)
+            x"20040001",  -- addi $4, $0, 1      (skipped)
+            x"2005000A",  -- skip1: addi $5, $0, 10
+            x"14220002",  -- bne  $1, $2, skip2  (not taken)
+            x"20060002",  -- addi $6, $0, 2      (executed)
+            x"00000000",  -- nop
+            x"20070007",  -- skip2: addi $7, $0, 7
+            x"1C610002",  -- bgtz $3, skip3     (taken, 3 > 0)
+            x"20080008",  -- addi $8, $0, 8      (skipped)
+            x"20090009",  -- skip3: addi $9, $0, 9
+            others => x"00000000"
+          );
+        begin
+          uut: entity work.mips32_processor_full
+            port map (clk, reset, prog_addr, prog_data, prog_we,
+                     debug_pc, debug_reg, debug_data, test_done);
+
+          process
+          begin
+            for i in 0 to 150 loop
+              clk <= '0'; wait for 5 ns;
+              clk <= '1'; wait for 5 ns;
+            end loop;
+            wait;
+          end process;
+
+          process
+          begin
+            wait for 1 ns;
+            for i in 0 to 31 loop
+              prog_addr <= std_logic_vector(to_unsigned(i*4, 32));
+              prog_data <= program(i);
+              prog_we <= '1';
+              wait for 10 ns;
+            end loop;
+            prog_we <= '0';
+
+            reset <= '1';
+            wait for 20 ns;
+            reset <= '0';
+
+            wait for 300 ns;
+
+            -- Check results
+            debug_reg <= "00100"; wait for 10 ns;
+            assert debug_data = x"00000000" report "BEQ skip failed" severity error;
+
+            debug_reg <= "00101"; wait for 10 ns;
+            assert debug_data = x"0000000A" report "BEQ target failed" severity error;
+
+            debug_reg <= "00110"; wait for 10 ns;
+            assert debug_data = x"00000002" report "BNE not-taken failed" severity error;
+
+            debug_reg <= "01001"; wait for 10 ns;
+            assert debug_data = x"00000009" report "BGTZ target failed" severity error;
+
+            report "Branch tests completed";
+            wait;
+          end process;
+        end architecture;
+        EOF
+
+    - name: Compile and run Branch tests
+      run: |
+        cd work
+        ghdl -a ../rtl/mips32_pkg.vhd
+        ghdl -a ../rtl/register_file.vhd
+        ghdl -a ../rtl/alu.vhd
+        ghdl -a ../rtl/control_unit.vhd
+        ghdl -a ../rtl/instruction_memory.vhd
+        ghdl -a ../rtl/data_memory.vhd
+        ghdl -a ../rtl/hazard_detection_unit.vhd
+        ghdl -a ../rtl/forwarding_unit.vhd
+        ghdl -a ../rtl/program_counter.vhd
+        ghdl -a ../rtl/mips32_processor_full.vhd
+        ghdl -a test_branch.vhd
+        ghdl -e test_branch
+        ghdl -r test_branch --stop-time=800ns
+
+  # Test Memory Instructions
+  test-memory:
+    name: Memory Instructions
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Install GHDL
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ghdl
+
+    - name: Create Memory testbench
+      run: |
+        mkdir -p work
+        cd work
+        cat > test_memory.vhd << 'EOF'
+        library IEEE;
+        use IEEE.STD_LOGIC_1164.ALL;
+        use work.mips32_pkg.ALL;
+
+        entity test_memory is
+        end entity;
+
+        architecture sim of test_memory is
+          signal clk, reset : std_logic := '0';
+          signal prog_addr, prog_data : word_t := (others => '0');
+          signal prog_we : std_logic := '0';
+          signal debug_pc : word_t;
+          signal debug_reg : reg_addr_t := "00000";
+          signal debug_data : word_t;
+          signal test_done : std_logic;
+
+          type instr_array is array (0 to 31) of word_t;
+
+          -- Memory test program
+          constant program : instr_array := (
+            x"20010064",  -- addi $1, $0, 100    (base address = 0x64)
+            x"2002002A",  -- addi $2, $0, 42     (value to store)
+            x"AC220000",  -- sw   $2, 0($1)      (store 42 at 0x64)
+            x"8C230000",  -- lw   $3, 0($1)      (load from 0x64)
+            x"20040064",  -- addi $4, $0, 100
+            x"AC230004",  -- sw   $3, 4($4)      (store loaded value at 0x68)
+            x"8C250004",  -- lw   $5, 4($1)      (load from 0x68)
+            others => x"00000000"
+          );
+        begin
+          uut: entity work.mips32_processor_full
+            port map (clk, reset, prog_addr, prog_data, prog_we,
+                     debug_pc, debug_reg, debug_data, test_done);
+
+          process
+          begin
+            for i in 0 to 100 loop
+              clk <= '0'; wait for 5 ns;
+              clk <= '1'; wait for 5 ns;
+            end loop;
+            wait;
+          end process;
+
+          process
+          begin
+            wait for 1 ns;
+            for i in 0 to 31 loop
+              prog_addr <= std_logic_vector(to_unsigned(i*4, 32));
+              prog_data <= program(i);
+              prog_we <= '1';
+              wait for 10 ns;
+            end loop;
+            prog_we <= '0';
+
+            reset <= '1';
+            wait for 20 ns;
+            reset <= '0';
+
+            wait for 200 ns;
+
+            debug_reg <= "00011"; wait for 10 ns;
+            assert debug_data = x"0000002A" report "LW failed" severity error;
+
+            debug_reg <= "00101"; wait for 10 ns;
+            assert debug_data = x"0000002A" report "SW/LW chain failed" severity error;
+
+            report "Memory tests completed";
+            wait;
+          end process;
+        end architecture;
+        EOF
+
+    - name: Compile and run Memory tests
+      run: |
+        cd work
+        ghdl -a ../rtl/mips32_pkg.vhd
+        ghdl -a ../rtl/register_file.vhd
+        ghdl -a ../rtl/alu.vhd
+        ghdl -a ../rtl/control_unit.vhd
+        ghdl -a ../rtl/instruction_memory.vhd
+        ghdl -a ../rtl/data_memory.vhd
+        ghdl -a ../rtl/hazard_detection_unit.vhd
+        ghdl -a ../rtl/forwarding_unit.vhd
+        ghdl -a ../rtl/program_counter.vhd
+        ghdl -a ../rtl/mips32_processor_full.vhd
+        ghdl -a test_memory.vhd
+        ghdl -e test_memory
+        ghdl -r test_memory --stop-time=600ns
+
+  # Summary
+  test-summary:
+    name: Test Summary
+    runs-on: ubuntu-latest
+    needs: [test-rtype, test-itype, test-branch, test-memory]
+    if: always()
+
+    steps:
+    - name: Summary
+      run: |
+        echo "=== Instruction Test Summary ==="
+        echo "R-Type: ${{ needs.test-rtype.result }}"
+        echo "I-Type: ${{ needs.test-itype.result }}"
+        echo "Branch: ${{ needs.test-branch.result }}"
+        echo "Memory: ${{ needs.test-memory.result }}"
+
+        if [ "${{ needs.test-rtype.result }}" = "success" ] && \
+           [ "${{ needs.test-itype.result }}" = "success" ] && \
+           [ "${{ needs.test-branch.result }}" = "success" ] && \
+           [ "${{ needs.test-memory.result }}" = "success" ]; then
+          echo "All instruction tests PASSED!"
+        else
+          echo "Some tests FAILED!"
+          exit 1
+        fi
